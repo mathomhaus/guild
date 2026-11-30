@@ -68,6 +68,7 @@ RUN set -eu; \
       "https://github.com/${MODEL_REPO}/releases/download/model-v${model_version}/model.onnx"; \
     curl -fsSL -o "${assets_dir}/vocab.txt" \
       "https://github.com/${MODEL_REPO}/releases/download/model-v${model_version}/vocab.txt"; \
+    rm -f "${assets_dir}/libonnxruntime.so"; \
     ORT_VERSION="${ORT_VERSION:-}" internal/lore/embed/assets/stage-runtime.sh \
       internal/lore/embed/assets "${goos}_${goarch}"
 
