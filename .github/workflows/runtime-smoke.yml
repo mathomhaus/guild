@@ -63,18 +63,7 @@ jobs:
           assets_dir=internal/lore/embed/assets/darwin_amd64
           mkdir -p "$assets_dir"
           cp "$staging_dir/model.onnx" "$staging_dir/vocab.txt" "$assets_dir/"
-          # Official v1.23.0 release asset digest, pinned independently of
-          # the downloaded archive. Update the version and digest together.
-          # https://api.github.com/repos/microsoft/onnxruntime/releases/tags/v1.23.0
-          ort_archive=onnxruntime-osx-x86_64-1.23.0.tgz
-          ort_sha256=a8e43edcaa349cbfc51578a7fc61ea2b88793ccf077b4bc65aca58999d20cf0f
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/microsoft/onnxruntime/releases/download/v1.23.0/$ort_archive" \
-            --output "$staging_dir/$ort_archive"
-          printf '%s  %s\n' "$ort_sha256" "$staging_dir/$ort_archive" | shasum -a 256 -c -
-          tar -xzf "$staging_dir/$ort_archive" -C "$staging_dir"
-          cp "$staging_dir/onnxruntime-osx-x86_64-1.23.0/lib/libonnxruntime.1.23.0.dylib" \
-            "$assets_dir/libonnxruntime.dylib"
+          internal/lore/embed/assets/stage-runtime.sh internal/lore/embed/assets darwin_amd64
       - name: Build native release-equivalent binary
         shell: bash
         env:

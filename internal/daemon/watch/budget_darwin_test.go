@@ -38,10 +38,7 @@ func TestKqueueExhaustionReleasesPartialRegistration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	baseline, err := os.ReadDir("/dev/fd")
-	if err != nil {
-		t.Fatal(err)
-	}
+	baseline := openDescriptorCount(t)
 	var limit syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
 		t.Fatal(err)
@@ -84,16 +81,29 @@ func TestKqueueExhaustionReleasesPartialRegistration(t *testing.T) {
 	}
 	deadline := time.Now().Add(time.Second)
 	for {
-		after, err := os.ReadDir("/dev/fd")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(after) <= len(baseline) {
+		after := openDescriptorCount(t)
+		if after <= baseline {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("partial registration leaked descriptors: before %d, after %d", len(baseline), len(after))
+			t.Fatalf("partial registration leaked descriptors: before %d, after %d", baseline, after)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// Count names because a descriptor can close between reading its entry and
+// statting it. Darwin can return EBADF when os.ReadDir stats such an entry.
+func openDescriptorCount(t *testing.T) int {
+	t.Helper()
+	dir, err := os.Open("/dev/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dir.Close() }()
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(names)
 }
