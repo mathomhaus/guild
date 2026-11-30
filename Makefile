@@ -215,12 +215,6 @@ MODEL_CACHE   := .cache/model-v$(MODEL_VERSION)
 # Per-platform asset root.
 ASSETS_DIR := internal/lore/embed/assets
 
-# ONNX Runtime 1.23.x release tag. F2 from the spike friction log:
-# onnxruntime-purego pins ORT API v23, which ships in 1.23.x. Bumping
-# this requires an ADR because it changes the ABI the purego shim
-# assumes.
-ORT_VERSION ?= 1.23.0
-
 .PHONY: assets
 assets: ## Stage per-platform embedded runtime assets (model, vocab, libonnxruntime)
 	@mkdir -p $(ASSETS_DIR)/darwin_arm64 $(ASSETS_DIR)/darwin_amd64 \
@@ -273,33 +267,9 @@ assets-model-clean: ## Remove the .cache/model-v* dirs (forces re-download on ne
 	@echo "✓ model cache cleaned"
 
 .PHONY: assets-runtime
-assets-runtime: ## Download libonnxruntime per-platform from the ORT GitHub release
-	@command -v curl >/dev/null || { echo "curl not found on PATH"; exit 1; }
-	@tmp=$$(mktemp -d); \
-	for pair in \
-	  "darwin_arm64:osx-arm64:libonnxruntime.$(ORT_VERSION).dylib:libonnxruntime.dylib" \
-	  "darwin_amd64:osx-x86_64:libonnxruntime.$(ORT_VERSION).dylib:libonnxruntime.dylib" \
-	  "linux_amd64:linux-x64:libonnxruntime.so.$(ORT_VERSION):libonnxruntime.so" \
-	  "linux_arm64:linux-aarch64:libonnxruntime.so.$(ORT_VERSION):libonnxruntime.so" ; do \
-	    triple=$${pair%%:*}; rest=$${pair#*:}; \
-	    ortname=$${rest%%:*}; rest=$${rest#*:}; \
-	    libname=$${rest%%:*}; dst=$${rest#*:}; \
-	    target=$(ASSETS_DIR)/$$triple/$$dst; \
-	    if [ -f $$target ]; then echo "  keep $$target"; continue; fi; \
-	    url="https://github.com/microsoft/onnxruntime/releases/download/v$(ORT_VERSION)/onnxruntime-$$ortname-$(ORT_VERSION).tgz"; \
-	    tar=$$tmp/$$triple.tgz; \
-	    extract=$$tmp/$$triple; \
-	    mkdir -p $$extract; \
-	    echo "  fetch $$url"; \
-	    curl -fsSL -o $$tar $$url; \
-	    tar -xzf $$tar -C $$extract; \
-	    src=$$(find $$extract -type f -name "$$libname" | head -n1); \
-	    if [ -z "$$src" ]; then echo "✗ $$libname not found in $$url"; exit 1; fi; \
-	    cp "$$src" "$$target"; \
-	    rm -f $$tar; rm -rf $$extract; \
-	done; \
-	rm -rf $$tmp
-	@echo "✓ libonnxruntime staged"
+assets-runtime: ## Stage the native ONNX Runtime libraries for all embedded platforms
+	ORT_VERSION="$(ORT_VERSION)" internal/lore/embed/assets/stage-runtime.sh "$(ASSETS_DIR)" \
+	  darwin_arm64 darwin_amd64 linux_amd64 linux_arm64
 
 .PHONY: assets-clean
 assets-clean: ## Remove every staged asset (keeps directories + README + .gitignore)
