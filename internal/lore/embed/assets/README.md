@@ -48,10 +48,10 @@ reason `unsupported_platform`.
 make assets
 ```
 
-Pulls `model.onnx` + `vocab.txt` from the spike workspace
-(`../lares-spikes/guild-embedding-purego/workspace/models/bge-small-int8/`)
-and the `libonnxruntime` tarball from the ONNX Runtime 1.23.x release
-on GitHub.
+Stages `model.onnx` and `vocab.txt` from the pinned Guild model release or
+from `ASSETS_SPIKE_DIR` when supplied. The runtime staging script uses
+`curl` and `unzip` to extract `libonnxruntime` from Microsoft's
+checksum-pinned ONNX Runtime NuGet package.
 
 ## Regenerating after a model upgrade
 

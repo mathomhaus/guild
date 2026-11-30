@@ -84,7 +84,7 @@ jobs:
       # See .github/workflows/build-model.yml for how the model release is
       # produced and recipe/README.md for the broader two-workflow pattern.
       # The ORT shared libraries are downloaded by goreleaser's before.hooks
-      # (make assets-runtime) from the ORT GitHub release; no secret needed for them.
+      # (make assets-runtime) from the public Microsoft ONNX Runtime NuGet package.
       - name: Stage model assets from pinned release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
