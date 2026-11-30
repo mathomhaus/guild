@@ -4,7 +4,7 @@
 #
 # Builder stage (golang, bookworm): stages the per-platform embedded
 # runtime assets (BGE model + vocab from the pinned model release,
-# libonnxruntime from the upstream ONNX Runtime release), then compiles
+# libonnxruntime from Microsoft's ONNX Runtime NuGet package), then compiles
 # a pure-Go (CGO_ENABLED=0) binary with -tags=withembed so semantic
 # retrieval ships inside the image. Mirrors `make build` + `make assets`
 # without requiring the gh CLI: release assets are fetched with curl.
@@ -33,14 +33,18 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 
+# The runtime staging script extracts the native library from a NuGet archive.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends unzip \
+ && rm -rf /var/lib/apt/lists/*
+
 COPY . .
 
 ARG TARGETOS
 ARG TARGETARCH
 
-# ORT_VERSION pins the ONNX Runtime release; must match the Makefile
-# (onnxruntime-purego pins ORT API v23, which ships in 1.23.x).
-ARG ORT_VERSION=1.23.0
+# Override the ONNX Runtime version for development builds.
+ARG ORT_VERSION
 # MODEL_REPO hosts the model-v<version> release read from .model-version.
 ARG MODEL_REPO=mathomhaus/guild
 
@@ -53,8 +57,7 @@ RUN set -eu; \
     goos="${TARGETOS:-linux}"; \
     goarch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     case "${goos}/${goarch}" in \
-      linux/amd64) ort_platform="linux-x64" ;; \
-      linux/arm64) ort_platform="linux-aarch64" ;; \
+      linux/amd64|linux/arm64) ;; \
       *) echo "unsupported target ${goos}/${goarch} (embed assets exist for linux amd64/arm64 only)" >&2; exit 1 ;; \
     esac; \
     model_version="$(tr -d '[:space:]' < .model-version)"; \
@@ -65,14 +68,9 @@ RUN set -eu; \
       "https://github.com/${MODEL_REPO}/releases/download/model-v${model_version}/model.onnx"; \
     curl -fsSL -o "${assets_dir}/vocab.txt" \
       "https://github.com/${MODEL_REPO}/releases/download/model-v${model_version}/vocab.txt"; \
-    curl -fsSL -o /tmp/onnxruntime.tgz \
-      "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-${ort_platform}-${ORT_VERSION}.tgz"; \
-    mkdir -p /tmp/onnxruntime; \
-    tar -xzf /tmp/onnxruntime.tgz -C /tmp/onnxruntime; \
-    lib="$(find /tmp/onnxruntime -type f -name "libonnxruntime.so.${ORT_VERSION}" | head -n1)"; \
-    test -n "${lib}" || { echo "libonnxruntime.so.${ORT_VERSION} not found in ORT release tarball" >&2; exit 1; }; \
-    cp "${lib}" "${assets_dir}/libonnxruntime.so"; \
-    rm -rf /tmp/onnxruntime /tmp/onnxruntime.tgz
+    rm -f "${assets_dir}/libonnxruntime.so"; \
+    ORT_VERSION="${ORT_VERSION:-}" internal/lore/embed/assets/stage-runtime.sh \
+      internal/lore/embed/assets "${goos}_${goarch}"
 
 # Version stamp build args; the Makefile docker-build target passes the
 # same values `make build` would.
