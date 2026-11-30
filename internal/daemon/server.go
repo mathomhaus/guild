@@ -259,7 +259,11 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	acceptErr := make(chan error, 1)
+	// Count the accept loop so shutdown cannot begin waiting on an empty
+	// group while the loop can still register a connection.
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
