@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mathomhaus/guild/internal/command"
+	"github.com/mathomhaus/guild/internal/storage"
 )
 
 // Quest leases are the liveness layer for daemon-mediated claims
@@ -519,7 +520,7 @@ func withBusyRetry(fn func() error) error {
 			return nil
 		}
 		lastErr = err
-		if !isBusyErr(err.Error()) {
+		if !storage.IsBusy(err) {
 			return err
 		}
 	}
