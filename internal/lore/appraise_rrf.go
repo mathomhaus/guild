@@ -76,15 +76,15 @@ func appraiseRRF(ctx context.Context, db *sql.DB, params *AppraiseParams, now ti
 		return nil, false, err
 	}
 	a, b := make(embed.Ranked, 0, len(lexical)), make(embed.Ranked, 0, len(scored))
-	lexicalByID := make(map[int64]AppraiseResult, len(lexical))
-	for _, r := range lexical {
+	lexicalRanks := make(map[int64]int, len(lexical))
+	for i, r := range lexical {
 		a = append(a, r.Entry.ID)
-		lexicalByID[r.Entry.ID] = r
+		lexicalRanks[r.Entry.ID] = i + 1
 	}
-	vectorByID := make(map[int64]int32, len(scored))
-	for _, r := range scored {
+	vectorRanks := make(map[int64]int, len(scored))
+	for i, r := range scored {
 		b = append(b, r.EntryID)
-		vectorByID[r.EntryID] = r.Score
+		vectorRanks[r.EntryID] = i + 1
 	}
 	// Fuse the complete candidate union before hydration/title ordering. An
 	// exact lexical match must not disappear behind a premature fused limit.
@@ -94,16 +94,44 @@ func appraiseRRF(ctx context.Context, db *sql.DB, params *AppraiseParams, now ti
 		return nil, false, err
 	}
 	scores := embed.BestRankScores(a, b)
+	peak := scored[0].Score
+	// Check fresh keyword hits beyond the cutoff without giving them a
+	// vector rank. Missing or stale vectors leave the lexical score intact.
+	if peak > 0 && len(scored) == RRFTopK {
+		unranked := make(map[int64]bool)
+		for _, id := range a {
+			if vectorRanks[id] == 0 && coverage.FreshIDs[id] {
+				unranked[id] = true
+			}
+		}
+		extra, err := params.Embed.Index.TopKFiltered(qvec, len(unranked), func(id int64) bool { return unranked[id] })
+		if err != nil {
+			logger.Warn("lore: appraise: scoring unranked lexical hits failed; falling back", "err", err)
+			return nil, false, nil
+		}
+		for _, hit := range extra {
+			if 2*hit.Score < peak {
+				scores[hit.EntryID] = 0.5 / float64(lexicalRanks[hit.EntryID])
+			}
+		}
+	}
 	for i := range results {
 		r := &results[i]
 		r.Score = scores[r.Entry.ID]
-		if lexical, ok := lexicalByID[r.Entry.ID]; ok {
-			r.BM25 = lexical.BM25
+		lexicalRank := lexicalRanks[r.Entry.ID]
+		if lexicalRank > 0 {
+			r.BM25 = lexical[lexicalRank-1].BM25
 			r.LexicalMatch = true
 		}
-		if dot, ok := vectorByID[r.Entry.ID]; ok {
+		if vectorRank := vectorRanks[r.Entry.ID]; vectorRank > 0 {
+			dot := scored[vectorRank-1].Score
 			r.SemanticMatch = true
 			r.VectorSimilarity = float64(dot) / (127 * 127)
+			// A short vector list can include unrelated keyword hits.
+			// Keep their vector rank but give no agreement bonus.
+			if lexicalRank > 0 && peak > 0 && 2*dot < peak {
+				r.Score = max(0.5/float64(lexicalRank), 1/float64(vectorRank))
+			}
 		}
 	}
 	sortAppraiseResults(results, params.Query, scoring)

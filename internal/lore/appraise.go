@@ -175,10 +175,14 @@ func slugHint(query string) string {
 	return ""
 }
 
-// Appraise runs the BM25+recency+title-boost pipeline against the lore
-// database and returns a ranked AppraiseOutput.
+// Appraise ranks lore entries using lexical search and, when available,
+// vector search. Hybrid ranking uses best-rank fusion with one exception.
+// If a lexical hit's measured vector dot product is below half the query's
+// positive peak, its score is max(0.5/lexicalRank, 1/vectorRank) without
+// an agreement bonus. Both ranks start at 1. The cutoff and weight are
+// heuristics with no relevance calibration.
 //
-// Pipeline:
+// Lexical pipeline:
 //  1. Build FTS5 query from user query (ftsQuery).
 //  2. Over-fetch 3× the limit via `SELECT ..., bm25(entries_fts) ...`.
 //  3. If FTS5 returns zero rows, retry via LIKE fallback to handle

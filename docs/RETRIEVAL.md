@@ -10,14 +10,16 @@ Hybrid retrieval requires an enabled embedder state, a usable runtime and index,
 
 Project, status and time constraints select eligible IDs before the vector top-60 limit. Freshness further restricts those IDs. Hydration checks the constraints again for concurrent changes. Both scoped and global searches use this policy. Time comparison uses SQLite date conversion so RFC3339 timestamps and SQLite timestamps share one ordering.
 
-Fusion prioritizes the best rank in either arm, with a smaller agreement bonus:
+Hybrid search normally uses the best rank in either arm and adds a smaller agreement bonus. Ranks start at 1.
 
 ```
 one arm: 1 / rank
 both arms: 1 / min(rankA, rankB) + 1 / (60 + max(rankA, rankB))
 ```
 
-This protects strong single-arm results from weak agreement in both tails. Standard RRF remains available separately. Exact-title matches receive priority after the candidate union, and score ties use ascending entity IDs. A noisy arm can still contribute a top candidate, which is another reason to judge the returned evidence before using it.
+On a short vector list, even a keyword hit with zero similarity can rank near the top. If the highest vector dot product for the query is positive and a keyword hit's measured dot product is below half that peak, Appraise drops the agreement bonus and uses `max(0.5 / lexicalRank, 1 / vectorRank)`. This halves the keyword contribution while preserving the independent vector rank. A missing vector score or a nonpositive peak leaves the usual score unchanged. The relative cutoff and weight are ranking heuristics with no relevance calibration.
+
+Exact-title matches receive priority after the candidate union, and score ties use ascending entity IDs. Standard RRF remains available separately.
 
 ## Reproducible judgments
 
