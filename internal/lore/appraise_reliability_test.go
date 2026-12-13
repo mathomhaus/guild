@@ -29,9 +29,12 @@ func seedGeometryVector(t *testing.T, db *sql.DB, id int64, summary string, firs
 	v[0] = first
 	v[1] = 1 - first
 	// WriteVector supplies the genuine source hash and lifecycle metadata.
-	_, err := embed.WriteVector(context.Background(), db, embed.HotDeps{Embedder: geometryEmbedder{v}, ModelID: "geometry"}, id, summary)
+	result, err := embed.WriteVector(context.Background(), db, embed.HotDeps{Embedder: geometryEmbedder{v}, ModelID: "geometry"}, id, summary)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !result.Written {
+		t.Fatalf("vector for entry %d was not written", id)
 	}
 }
 
@@ -54,6 +57,113 @@ func setGeometryMeta(t *testing.T, db *sql.DB) {
 	for _, kv := range [][2]string{{"embedder_model_id", "geometry"}, {"embedder_state", "enabled"}, {"vector_coverage_num", "0"}, {"vector_coverage_den", "99999"}} {
 		if _, err := db.Exec(`INSERT OR REPLACE INTO meta(key,value)VALUES(?,?)`, kv[0], kv[1]); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestAppraiseWeakVectorSupport(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	defer func() { _ = db.Close() }()
+	setGeometryMeta(t, db)
+	// The stronger keyword hit comes third in vector order (ties use ID).
+	corpus := []fixtureEntry{
+		{"small", "decision", "Office move", "Move the database team to the upstairs meeting room.", ""},
+		{"small", "decision", "Conference swag", "Print database stickers for database day.", ""},
+		{"small", "decision", "SQL storage", "Persist records in SQLite tables.", ""},
+	}
+	ids := seedCorpus(t, ctx, db, corpus)
+	seedGeometryVector(t, db, ids[0], corpus[0].Summary, 0)
+	seedGeometryVector(t, db, ids[1], corpus[1].Summary, 0)
+	seedGeometryVector(t, db, ids[2], corpus[2].Summary, 1)
+
+	params := AppraiseParams{Query: "the database", Project: "small"}
+	lexical, err := Appraise(ctx, db, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lexical.RetrievalMode != "lexical" || len(lexical.Results) != 2 || lexical.Results[0].Entry.ID != ids[1] {
+		t.Fatalf("expected conference swag to win lexical search: %+v", lexical)
+	}
+
+	params.Embed = geometryDeps(t, db)
+	for _, global := range []bool{false, true} {
+		for _, limit := range []int{1, len(corpus)} {
+			params.AllProjects, params.Limit = global, limit
+			out, err := Appraise(ctx, db, params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.RetrievalMode != "hybrid" || len(out.Results) != limit {
+				t.Fatalf("global=%v limit=%d: unexpected results: %+v", global, limit, out)
+			}
+			first := out.Results[0]
+			if first.Entry.ID != ids[2] || first.LexicalMatch || !first.SemanticMatch || first.Score != 1 {
+				t.Fatalf("global=%v limit=%d: expected vector-only SQL winner, got %+v", global, limit, first)
+			}
+			// Vector rank 2 and half-weight lexical rank 1 tie at 0.5.
+			for i, r := range out.Results[1:] {
+				if r.Entry.ID != ids[i] || r.Score != 0.5 || !r.LexicalMatch || !r.SemanticMatch || r.VectorSimilarity != 0 {
+					t.Errorf("global=%v: unexpected keyword hit at rank %d: %+v", global, i+2, r)
+				}
+			}
+		}
+	}
+}
+
+func TestAppraiseWeakVectorOutsideTopK(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	setGeometryMeta(t, db)
+	// The only keyword hit has the lowest ID, so it wins any tie for first.
+	corpus := []fixtureEntry{
+		{"small", "decision", "Conference swag", "Print database stickers.", ""},
+	}
+	for i := range RRFTopK {
+		corpus = append(corpus, fixtureEntry{"small", "decision", fmt.Sprintf("SQL storage %d", i), "Persist records in SQLite tables.", ""})
+	}
+	ids := seedCorpus(t, ctx, db, corpus)
+	seedGeometryVector(t, db, ids[0], corpus[0].Summary, 0)
+	for i := 1; i < len(corpus); i++ {
+		seedGeometryVector(t, db, ids[i], corpus[i].Summary, 1)
+	}
+
+	out, err := Appraise(ctx, db, AppraiseParams{Query: "database", Project: "small", Limit: 2, Embed: geometryDeps(t, db)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Results) != 2 || out.Results[0].Entry.ID != ids[1] {
+		t.Fatalf("expected the top vector hit to win, got %+v", out.Results)
+	}
+	if hit := out.Results[1]; hit.Entry.ID != ids[0] || hit.Score != 0.5 || !hit.LexicalMatch || hit.SemanticMatch {
+		t.Fatalf("expected half-weight keyword hit outside the vector arm, got %+v", hit)
+	}
+}
+
+func TestAppraiseEqualVectorsKeepAgreementBonus(t *testing.T) {
+	ctx := context.Background()
+	corpus := []fixtureEntry{
+		{"small", "decision", "SQL storage", "Persist records in SQLite tables.", ""},
+		{"small", "decision", "Backups", "Archive the database nightly.", ""},
+	}
+	for _, peak := range []float32{1, 0} {
+		db := openTestDB(t)
+		setGeometryMeta(t, db)
+		ids := seedCorpus(t, ctx, db, corpus)
+		for i, e := range corpus {
+			seedGeometryVector(t, db, ids[i], e.Summary, peak)
+		}
+		out, err := Appraise(ctx, db, AppraiseParams{Query: "the database", Project: "small", Embed: geometryDeps(t, db)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Lexical rank 1, vector rank 2, even when the peak is zero.
+		want := 1 + 1/float64(embed.RRFK+2)
+		if len(out.Results) != 2 || out.Results[0].Entry.ID != ids[1] || out.Results[0].Score != want {
+			t.Fatalf("peak=%v: expected agreement score %v for backups, got %+v", peak, want, out)
+		}
+		if got := out.Results[0].VectorSimilarity; got != float64(peak) {
+			t.Fatalf("vector similarity = %v, want %v", got, peak)
 		}
 	}
 }
